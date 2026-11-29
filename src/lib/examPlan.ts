@@ -22,7 +22,7 @@ const WINDOW = 14
 
 export const upcomingExams = (courses: Course[], today = new Date()) =>
   courses
-    .filter((c) => c.examDate && differenceInCalendarDays(parseISO(c.examDate), today) >= 0)
+    .filter((c) => !c.grade && c.examDate && differenceInCalendarDays(parseISO(c.examDate), today) >= 0)
     .sort((a, b) => a.examDate.localeCompare(b.examDate))
 
 /** Weakest first: not started, seen in class, reviewed. Confident topics need no block. */

@@ -25,6 +25,20 @@ export interface Course {
   examFormat: string
   notes: string
   links: CourseLink[]
+  /** exam sessions (appelli) you could take, yyyy-MM-dd; examDate is the one you picked */
+  examDates?: string[]
+  /** passed: 18–30, with lode = 30 e lode */
+  grade?: number
+  lode?: boolean
+}
+
+/** An exam passed before you started using the planner (counts toward the average). */
+export interface PastExam {
+  id: string
+  name: string
+  credits: number
+  grade: number
+  lode: boolean
 }
 
 /** A timetable slot from the official schedule. Minutes from midnight. */
@@ -96,6 +110,8 @@ export interface Profile {
   semesterStart: string // yyyy-MM-dd or ''
   level?: DegreeLevel
   year?: number
+  /** catalog id, e.g. polito-master-data-science-and-engineering ('' or missing = typed by hand) */
+  programId?: string
 }
 
 /** One finished focus (pomodoro) session. */

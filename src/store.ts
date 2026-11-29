@@ -8,6 +8,7 @@ import type {
   FocusSession,
   Lang,
   Milestone,
+  PastExam,
   Profile,
   Project,
   Slot,
@@ -35,6 +36,7 @@ export interface PlannerData {
   topics: Topic[]
   sessions: FocusSession[]
   reviews: Record<string, WeekReview>
+  pastExams: PastExam[]
 }
 
 export const DATA_KEYS = [
@@ -50,6 +52,7 @@ export const DATA_KEYS = [
   'topics',
   'sessions',
   'reviews',
+  'pastExams',
 ] as const satisfies readonly (keyof PlannerData)[]
 
 /** Per-device settings, never synced. */
@@ -115,6 +118,9 @@ interface PlannerActions {
 
   setReview: (week: string, patch: Partial<WeekReview>) => void
 
+  addPastExam: (exam: Omit<PastExam, 'id'>) => void
+  removePastExam: (id: string) => void
+
   importData: (data: Partial<PlannerData>) => void
   resetAll: () => void
 }
@@ -140,6 +146,7 @@ const initial = (): PlannerData => ({
   topics: [],
   sessions: [],
   reviews: {},
+  pastExams: [],
 })
 
 const patchById = <T extends { id: string }>(list: T[], id: string, patch: Partial<T>) =>
@@ -311,6 +318,9 @@ export const usePlanner = create<PlannerData & PlannerActions>()(
         set((s) => ({
           reviews: { ...s.reviews, [week]: { ...EMPTY_REVIEW, ...(s.reviews[week] as WeekReview | undefined), ...patch } },
         })),
+
+      addPastExam: (exam) => set((s) => ({ pastExams: [...s.pastExams, { ...exam, id: uid() }] })),
+      removePastExam: (id) => set((s) => ({ pastExams: s.pastExams.filter((x) => x.id !== id) })),
 
       importData: (data) => set(normalize(data)),
       resetAll: () => set(initial()),

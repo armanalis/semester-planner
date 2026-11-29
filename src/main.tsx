@@ -8,6 +8,7 @@ import './index.css'
 import CoursePage from './pages/CoursePage'
 import Exams from './pages/Exams'
 import Planner from './pages/Planner'
+import Privacy from './pages/Privacy'
 import Review from './pages/Review'
 import Stats from './pages/Stats'
 import Welcome from './pages/Welcome'
@@ -32,6 +33,7 @@ const router = createBrowserRouter([
     errorElement: <RouteError />,
     children: [
       { path: '/welcome', element: <Welcome /> },
+      { path: '/privacy', element: <Privacy /> },
       {
         element: <Layout />,
         children: [

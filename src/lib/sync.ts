@@ -167,3 +167,19 @@ export function startSync() {
   setInterval(() => document.visibilityState === 'visible' && pull(), 30_000)
   if (useSync.getState().code) syncNow()
 }
+
+/** Remove this planner from the server (and its calendar link and reminders), then stop syncing here. */
+export async function deleteServerData() {
+  const { code } = useSync.getState()
+  if (!code) return
+  await api(`/api/sync?code=${code}`, { method: 'DELETE' })
+  stopSync()
+}
+
+/** The read-only calendar feed URL for this planner (needs sync). rotate = replace the old link. */
+export async function calendarLink(lang: string, rotate = false) {
+  const { code } = useSync.getState()
+  if (!code) throw new Error('need_sync')
+  const { token } = await api<{ token: string }>('/api/calendar', { method: 'POST', body: JSON.stringify({ code, lang, rotate }) })
+  return `${location.origin}/api/calendar?t=${token}`
+}

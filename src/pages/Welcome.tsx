@@ -1,14 +1,14 @@
 import clsx from 'clsx'
-import { ChevronRight, ImageUp, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { ChevronRight, Flag, ImageUp, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Navigate, useNavigate } from 'react-router'
+import { Link, Navigate, useNavigate } from 'react-router'
 import { PrefSwitches } from '../components/Layout'
 import { Logo } from '../components/Logo'
 import { MiniWeek } from '../components/MiniWeek'
 import { kindOptions } from '../components/SlotDialog'
 import { Label, Segmented } from '../components/ui'
 import { programById, programsFor, templateFor, UNIVERSITIES, YEARS, type Level, type UniKey } from '../data/catalog'
-import { loadOffer, preselected, shareCourses, type Offer, type OfferCourse } from '../lib/templates'
+import { loadOffer, preselected, reportCourse, shareCourses, type Offer, type OfferCourse } from '../lib/templates'
 import { HUES, swatch } from '../lib/hues'
 import { useT } from '../lib/i18n'
 import { uid } from '../lib/id'
@@ -222,6 +222,7 @@ export default function Welcome() {
         program: profile.program.trim(),
         level: choice.level,
         year: choice.year,
+        programId: programById(choice.programId) ? choice.programId : '',
       },
       fullCourses,
       fullSlots,
@@ -278,6 +279,7 @@ export default function Welcome() {
                   error={parseError}
                   onRead={read}
                   offer={offer}
+                  programId={choice.programId}
                   program={programById(choice.programId)?.name ?? ''}
                   year={choice.year}
                   onTemplate={useTemplate}
@@ -315,6 +317,13 @@ export default function Welcome() {
               <button type="button" onClick={() => openSync()} className="font-medium text-ink underline underline-offset-4 hover:text-pen">
                 {t('connectWithCode')}
               </button>
+            </p>
+          )}
+          {step === 1 && (
+            <p className="mt-3 text-center text-xs">
+              <Link to="/privacy" className="text-ink-faint underline underline-offset-2 hover:text-ink-soft">
+                {t('privacyTitle')}
+              </Link>
             </p>
           )}
         </div>
@@ -475,6 +484,7 @@ function TimetableStep({
   error,
   onRead,
   offer,
+  programId,
   program,
   year,
   onTemplate,
@@ -489,6 +499,7 @@ function TimetableStep({
   error: string
   onRead: () => void
   offer: Offer | null
+  programId: string
   program: string
   year: number
   onTemplate: (picked: OfferCourse[]) => void
@@ -518,7 +529,9 @@ function TimetableStep({
 
   return (
     <div className="space-y-5">
-      {offer && <TemplatePicker key={`${program}|${year}`} offer={offer} program={program} year={year} disabled={parsing} onLoad={onTemplate} />}
+      {offer && (
+        <TemplatePicker key={`${programId}|${year}`} offer={offer} programId={programId} program={program} year={year} disabled={parsing} onLoad={onTemplate} />
+      )}
 
       {image ? (
         <div>
@@ -566,7 +579,10 @@ function TimetableStep({
       )}
       <input ref={inputRef} type="file" accept="image/*" hidden onChange={(e) => take(e.target.files?.[0])} />
       <p className="text-xs text-ink-soft">
-        {t('uploadTip')} {t('aiPrivacy')}
+        {t('uploadTip')} {t('aiPrivacy')}{' '}
+        <Link to="/privacy" className="underline underline-offset-2 hover:text-ink">
+          {t('privacyTitle')}
+        </Link>
       </p>
 
       {error && (
@@ -759,12 +775,14 @@ function CheckStep({
 /** Courses others in the same program and year take: tick yours, then load them. */
 function TemplatePicker({
   offer,
+  programId,
   program,
   year,
   disabled,
   onLoad,
 }: {
   offer: Offer
+  programId: string
   program: string
   year: number
   disabled: boolean
@@ -773,6 +791,16 @@ function TemplatePicker({
   const T = useT()
   const { t } = T
   const [picked, setPicked] = useState(() => new Set(offer.courses.filter((c) => preselected(offer, c)).map((c) => c.name)))
+  const [reported, setReported] = useState<Set<string>>(new Set())
+  const report = (name: string) => {
+    reportCourse(programId, year, name)
+    setReported((r) => new Set(r).add(name))
+    setPicked((p) => {
+      const n = new Set(p)
+      n.delete(name)
+      return n
+    })
+  }
   const toggle = (name: string) =>
     setPicked((p) => {
       const n = new Set(p)
@@ -794,8 +822,8 @@ function TemplatePicker({
       </p>
       <ul className="mt-3 space-y-1">
         {offer.courses.map((c) => (
-          <li key={c.name}>
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-sheet/60">
+          <li key={c.name} className="flex items-start gap-1">
+            <label className={clsx('flex flex-1 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-sheet/60', reported.has(c.name) && 'opacity-50')}>
               <input
                 type="checkbox"
                 className="mt-1 size-4 shrink-0 accent-[var(--color-primary)]"
@@ -808,9 +836,15 @@ function TemplatePicker({
                 <span className="block text-xs text-ink-soft">
                   {c.slots.length ? when(c) : t('noClassesYet')}
                   {offer.source === 'shared' && ` · ${t('takenBy', { n: c.takenBy, total: offer.students })}`}
+                  {reported.has(c.name) && ` · ${t('reportedThanks')}`}
                 </span>
               </span>
             </label>
+            {offer.source === 'shared' && !reported.has(c.name) && (
+              <button type="button" className="btn btn-quiet mt-0.5 p-1.5 text-ink-faint" onClick={() => report(c.name)} title={t('reportCourse')} aria-label={t('reportCourse')}>
+                <Flag size={14} />
+              </button>
+            )}
           </li>
         ))}
       </ul>

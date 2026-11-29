@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { rateLimit } from './_lib/limit.js'
-import { getRecord, json, putRecord, storageReady, type SyncRecord } from './_lib/store.js'
+import { deleteJson, getJson, getRecord, json, listKeys, putRecord, storageReady, type SyncRecord } from './_lib/store.js'
 
 // No 0/O/1/I so codes are easy to read off a screen and type on a phone.
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -68,4 +68,22 @@ export async function PUT(request: Request) {
   if (current.updatedAt > body.updatedAt) return json({ conflict: true, ...current })
   await putRecord(code, body)
   return json({ ok: true, updatedAt: body.updatedAt })
+}
+
+/**
+ * Delete everything the server keeps for a code: the planner, its calendar link and the morning
+ * reminders that read from it. The code is the only key to that data, so knowing it is enough.
+ */
+export async function DELETE(request: Request) {
+  if (!storageReady()) return json({ error: 'storage_missing' }, 503)
+  const code = codeFrom(request)
+  if (!code) return json({ error: 'invalid_code' }, 400)
+  const limited = await rateLimit(request, 'sync')
+  if (limited) return limited
+  const token = await getJson<string>(`calfor:${code}`)
+  if (token) await deleteJson(`cal:${token}`)
+  await deleteJson(`calfor:${code}`)
+  for (const key of await listKeys('push:')) if ((await getJson<{ code: string }>(key))?.code === code) await deleteJson(key)
+  await deleteJson(`sync:${code}`)
+  return json({ ok: true })
 }

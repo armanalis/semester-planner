@@ -35,6 +35,10 @@ interface Submission {
 }
 
 const keyOf = (program: string, year: number) => `tpl:${program}:${year}`
+/** course name key → devices that said "this course is wrong" */
+const reportsOf = (program: string, year: number) => `tplr:${program}:${year}`
+/** A course stays hidden once at least 2 students, and at least half as many as take it, report it. */
+const hidden = (reports: number, takenBy: number) => reports >= 2 && reports * 2 >= takenBy
 const nameKey = (name: string) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '')
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
 const int = (v: unknown, min: number, max: number) =>
@@ -98,7 +102,9 @@ export async function GET(request: Request) {
   const limited = await rateLimit(request, 'sync')
   if (limited) return limited
   const subs = (await getJson<Submission[]>(keyOf(p.program, p.year))) ?? []
-  return json({ students: subs.length, courses: merge(subs) })
+  const reports = (await getJson<Record<string, string[]>>(reportsOf(p.program, p.year))) ?? {}
+  const courses = merge(subs).filter((c) => !hidden(reports[nameKey(c.name)]?.length ?? 0, c.takenBy))
+  return json({ students: subs.length, courses })
 }
 
 /** Share (or replace) this device's course list for its program and year. */
@@ -123,5 +129,47 @@ export async function POST(request: Request) {
   const subs = ((await getJson<Submission[]>(key)) ?? []).filter((s) => s.client !== client)
   subs.push({ client, at: Date.now(), courses })
   await putJson(key, subs.slice(-KEEP))
+  return json({ ok: true })
+}
+
+/** Take this device's shared course list back out. */
+export async function DELETE(request: Request) {
+  if (!storageReady()) return json({ error: 'storage_missing' }, 503)
+  let body: Record<string, unknown>
+  try {
+    body = JSON.parse(await request.text())
+  } catch {
+    return json({ error: 'bad_request' }, 400)
+  }
+  const p = params(body)
+  const client = typeof body.client === 'string' && CLIENT.test(body.client) ? body.client : ''
+  if (!p || !client) return json({ error: 'bad_request' }, 400)
+  const limited = await rateLimit(request, 'share')
+  if (limited) return limited
+  const key = keyOf(p.program, p.year)
+  const subs = (await getJson<Submission[]>(key)) ?? []
+  await putJson(key, subs.filter((s) => s.client !== client))
+  return json({ ok: true })
+}
+
+/** "This course is wrong / doesn't exist": one vote per device and course. */
+export async function PATCH(request: Request) {
+  if (!storageReady()) return json({ error: 'storage_missing' }, 503)
+  let body: Record<string, unknown>
+  try {
+    body = JSON.parse((await request.text()).slice(0, 2_000))
+  } catch {
+    return json({ error: 'bad_request' }, 400)
+  }
+  const p = params(body)
+  const client = typeof body.client === 'string' && CLIENT.test(body.client) ? body.client : ''
+  const course = nameKey(str(body.course, 120))
+  if (!p || !client || !course) return json({ error: 'bad_request' }, 400)
+  const limited = await rateLimit(request, 'share')
+  if (limited) return limited
+  const key = reportsOf(p.program, p.year)
+  const reports = (await getJson<Record<string, string[]>>(key)) ?? {}
+  reports[course] = [...new Set([...(reports[course] ?? []), client])].slice(-50)
+  await putJson(key, reports)
   return json({ ok: true })
 }

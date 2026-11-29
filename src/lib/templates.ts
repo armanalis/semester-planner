@@ -81,3 +81,22 @@ export function shareCourses(
     () => undefined,
   )
 }
+
+/** Take this device's shared course list back out of its program and year. */
+export async function unshareCourses(programId: string, year: number) {
+  const res = await fetch('/api/templates', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ program: programId, year, client: deviceId() }),
+  })
+  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `http_${res.status}`)
+}
+
+/** Flag a shared course as wrong; enough flags hide it for everyone. */
+export function reportCourse(programId: string, year: number, course: string) {
+  return fetch('/api/templates', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ program: programId, year, client: deviceId(), course }),
+  }).catch(() => undefined)
+}

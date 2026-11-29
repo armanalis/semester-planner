@@ -234,6 +234,9 @@ function Sidebar({ onBackup, onReminders }: { onBackup: () => void; onReminders:
         <HardDriveDownload size={17} /> {t('backup')}
       </button>
       <PrefSwitches className="mt-2 ml-1" />
+      <NavLink to="/privacy" className="mt-2 ml-1 text-xs text-ink-faint hover:text-ink-soft">
+        {t('privacyTitle')}
+      </NavLink>
     </aside>
   )
 }
