@@ -15,6 +15,11 @@ npm run dev      # http://localhost:5173 (also on your Wi-Fi address, for your p
 - **Weekly review** and **Statistics** pages.
 - **Onboarding**: program, then a screenshot of your weekly timetable that's turned into classes (free AI reader, with an in-browser fallback).
 - **Sync**: a private 8-character code keeps your phone and laptop in step.
+- **Exam period** page: upcoming exams, weak topics, and review blocks planned backwards from each exam.
+- **Export to calendar**: one .ics file for Google Calendar or Apple Calendar (classes repeat weekly until the semester ends).
+- **Shared course lists**: when a student finishes setup, their course list (names, times, rooms; nothing personal) is offered to the next students of the same program and year, who tick the courses they take.
+- **Works offline** after the first visit (service worker), installable on the home screen.
+- **Morning reminders**: a daily notification with today's classes, study blocks, deadlines and exams (needs Sync, Web Push and the daily cron in `vercel.json`; set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`).
 - English and Italian, light and dark.
 
 Data lives in the browser (localStorage). **Backup** in the sidebar downloads a copy.
@@ -55,4 +60,7 @@ vercel deploy --prod
 - `src/lib/`: focus timer, sync client, i18n, stats
 - `api/sync.ts`: the sync Vercel Function, also run by the dev server via `vite.config.ts`
 - `api/parse-timetable.ts`: AI timetable reader (Gemini, Groq fallback)
+- `api/templates.ts`: shared course lists per program and year
+- `api/push.ts`, `api/cron-reminders.ts`: morning reminder subscriptions and the daily send
+- `public/sw.js`: offline cache and notifications
 - `src/data/seed.ts`: the Polito Data Science 2026/27 template timetable

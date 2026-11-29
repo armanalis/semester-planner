@@ -6,6 +6,7 @@ import Root from './components/Root'
 import RouteError from './components/RouteError'
 import './index.css'
 import CoursePage from './pages/CoursePage'
+import Exams from './pages/Exams'
 import Planner from './pages/Planner'
 import Review from './pages/Review'
 import Stats from './pages/Stats'
@@ -20,6 +21,11 @@ window.addEventListener('vite:preloadError', () => {
   location.reload()
 })
 
+// works offline once opened online; the dev server skips it so edits always show up
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => undefined))
+}
+
 const router = createBrowserRouter([
   {
     element: <Root />,
@@ -32,6 +38,7 @@ const router = createBrowserRouter([
           { path: '/', element: <Planner /> },
           { path: '/review', element: <Review /> },
           { path: '/stats', element: <Stats /> },
+          { path: '/exams', element: <Exams /> },
           { path: '/course/:id', element: <CoursePage /> },
           { path: '*', element: <Planner /> },
         ],

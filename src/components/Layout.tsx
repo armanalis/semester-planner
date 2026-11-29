@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { format } from 'date-fns'
-import { BarChart3, CalendarDays, Plus, ClipboardCheck, Download, HardDriveDownload, Monitor, MonitorSmartphone, Moon, Sun, Timer, Upload } from 'lucide-react'
+import { BarChart3, Bell, CalendarDays, GraduationCap, Plus, ClipboardCheck, Download, HardDriveDownload, Monitor, MonitorSmartphone, Moon, Sun, Timer, Upload } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, NavLink, Outlet, useNavigate } from 'react-router'
 import { HUES, hueVars } from '../lib/hues'
@@ -12,6 +12,7 @@ import { isoDay } from '../lib/time'
 import { pickData, usePlanner, type PlannerData } from '../store'
 import type { HueKey, Lang, Theme } from '../types'
 import { Logo } from './Logo'
+import { RemindersDialog } from './RemindersDialog'
 import { Dialog } from './ui'
 
 /** Resolve the theme (system follows the OS, live) and put it on <html> for the CSS. */
@@ -36,15 +37,17 @@ export function usePrefsOnDocument() {
 export default function Layout() {
   const onboarded = usePlanner((s) => s.onboarded)
   const [backupOpen, setBackupOpen] = useState(false)
+  const [remindersOpen, setRemindersOpen] = useState(false)
   if (!onboarded) return <Navigate to="/welcome" replace />
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[15.5rem_minmax(0,1fr)]">
-      <Sidebar onBackup={() => setBackupOpen(true)} />
-      <MobileBar />
+      <Sidebar onBackup={() => setBackupOpen(true)} onReminders={() => setRemindersOpen(true)} />
+      <MobileBar onReminders={() => setRemindersOpen(true)} />
       <main className="min-w-0">
         <Outlet />
       </main>
       <BackupDialog open={backupOpen} onClose={() => setBackupOpen(false)} />
+      <RemindersDialog open={remindersOpen} onClose={() => setRemindersOpen(false)} />
     </div>
   )
 }
@@ -149,7 +152,7 @@ function useAddCourse() {
   }
 }
 
-function Sidebar({ onBackup }: { onBackup: () => void }) {
+function Sidebar({ onBackup, onReminders }: { onBackup: () => void; onReminders: () => void }) {
   const { t } = useT()
   const courses = usePlanner((s) => s.courses)
   const counts = useOpenCounts()
@@ -167,6 +170,7 @@ function Sidebar({ onBackup }: { onBackup: () => void }) {
             ['/', t('weekPlanner'), CalendarDays],
             ['/review', t('weeklyReview'), ClipboardCheck],
             ['/stats', t('statistics'), BarChart3],
+            ['/exams', t('examsTitle'), GraduationCap],
           ] as const
         ).map(([to, label, Icon]) => (
           <NavLink
@@ -223,6 +227,9 @@ function Sidebar({ onBackup }: { onBackup: () => void }) {
 
       <FocusButton />
       <SyncButton />
+      <button onClick={onReminders} className="btn btn-quiet justify-start">
+        <Bell size={17} /> {t('remindersTitle')}
+      </button>
       <button onClick={onBackup} className="btn btn-quiet justify-start">
         <HardDriveDownload size={17} /> {t('backup')}
       </button>
@@ -263,7 +270,7 @@ function SyncButton() {
   )
 }
 
-function MobileBar() {
+function MobileBar({ onReminders }: { onReminders: () => void }) {
   const { t } = useT()
   const courses = usePlanner((s) => s.courses)
   const addCourse = useAddCourse()
@@ -288,11 +295,17 @@ function MobileBar() {
         <NavLink to="/stats" className={chip}>
           {t('statsChip')}
         </NavLink>
+        <NavLink to="/exams" className={chip}>
+          {t('examsChip')}
+        </NavLink>
         <button className={chip({ isActive: false })} onClick={() => useFocus.getState().setOpen(true)}>
           {t('focusChip')}
         </button>
         <button className={chip({ isActive: false })} onClick={() => useUI.getState().openSync()}>
           {t('sync')}
+        </button>
+        <button className={chip({ isActive: false })} onClick={onReminders}>
+          {t('remindersChip')}
         </button>
         {courses.map((c) => (
           <NavLink key={c.id} to={`/course/${c.id}`} style={hueVars(c.hue)} className={chip}>

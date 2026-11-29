@@ -8,6 +8,7 @@ import { MiniWeek } from '../components/MiniWeek'
 import { kindOptions } from '../components/SlotDialog'
 import { Label, Segmented } from '../components/ui'
 import { programById, programsFor, templateFor, UNIVERSITIES, YEARS, type Level, type UniKey } from '../data/catalog'
+import { loadOffer, preselected, shareCourses, type Offer, type OfferCourse } from '../lib/templates'
 import { HUES, swatch } from '../lib/hues'
 import { useT } from '../lib/i18n'
 import { uid } from '../lib/id'
@@ -106,7 +107,11 @@ export default function Welcome() {
   const [step, setStep] = useState(1)
   const [profile, setProfile] = useState<Profile>({ name: '', university: UNIVERSITIES.polito, program: '', semesterStart: '' })
   const [choice, setChoice] = useState<Choice>({ uni: 'polito', level: 'master', programId: '', year: 1 })
-  const template = templateFor(choice.programId, choice.year)
+  const offerKey = `${choice.programId}|${choice.year}`
+  const [loaded, setLoaded] = useState<{ key: string; offer: Offer | null }>({ key: '', offer: null })
+  const offer = loaded.key === offerKey ? loaded.offer : null
+  const [share, setShare] = useState(true)
+  const canShare = !!programById(choice.programId)
   const [image, setImage] = useState('')
   const [parsing, setParsing] = useState(false)
   const [progress, setProgress] = useState(0)
@@ -117,17 +122,24 @@ export default function Welcome() {
   const [slots, setSlots] = useState<DraftSlot[]>([])
   const [finishError, setFinishError] = useState('')
 
+  // course lists other students of this program and year shared (or our built-in one)
+  useEffect(() => {
+    let live = true
+    loadOffer(choice.programId, choice.year).then((o) => live && setLoaded({ key: `${choice.programId}|${choice.year}`, offer: o }))
+    return () => {
+      live = false
+    }
+  }, [choice.programId, choice.year])
+
   if (onboarded) return <Navigate to="/" replace />
 
-  const useTemplate = () => {
-    if (!template) return
+  const useTemplate = (picked: OfferCourse[]) => {
     // new ids, so going back and loading it again can't clash with courses added meanwhile
-    const ids = new Map(template.courses.map((c) => [c.id, uid()]))
-    setCourses(template.courses.map(({ id, name, short, hue }) => ({ id: ids.get(id)!, name, short, hue })))
-    setSlots(
-      template.slots.map(({ courseId, day, start, end, kind, room }) => ({ id: uid(), courseId: ids.get(courseId)!, day, start, end, kind, room })),
-    )
-    setProfile((p) => ({ ...p, semesterStart: p.semesterStart || template.semesterStart || '' }))
+    const withIds = picked.map((c) => ({ ...c, id: uid() }))
+    setCourses(withIds.map(({ id, name, short, hue }) => ({ id, name, short: short || shortFrom(name), hue })))
+    setSlots(withIds.flatMap((c) => c.slots.map((s) => ({ ...s, id: uid(), courseId: c.id }))))
+    const start = templateFor(choice.programId, choice.year)?.semesterStart ?? ''
+    setProfile((p) => ({ ...p, semesterStart: p.semesterStart || start }))
     setNote('')
     setStep(3)
   }
@@ -214,6 +226,7 @@ export default function Welcome() {
       fullCourses,
       fullSlots,
     )
+    if (share && canShare) shareCourses(choice.programId, choice.year, fullCourses, fullSlots)
     navigate('/', { replace: true })
   }
 
@@ -264,7 +277,9 @@ export default function Welcome() {
                   stage={stage}
                   error={parseError}
                   onRead={read}
-                  template={template && { program: programById(choice.programId)!.name, year: choice.year, courses: template.courses.length }}
+                  offer={offer}
+                  program={programById(choice.programId)?.name ?? ''}
+                  year={choice.year}
                   onTemplate={useTemplate}
                   onEmpty={() => {
                     setCourses([])
@@ -284,6 +299,9 @@ export default function Welcome() {
                   setCourses={setCourses}
                   setSlots={setSlots}
                   error={finishError}
+                  share={canShare ? share : null}
+                  setShare={setShare}
+                  program={programById(choice.programId)?.name ?? ''}
                   onBack={() => setStep(2)}
                   onFinish={finish}
                 />
@@ -456,7 +474,9 @@ function TimetableStep({
   stage,
   error,
   onRead,
-  template,
+  offer,
+  program,
+  year,
   onTemplate,
   onEmpty,
   onBack,
@@ -468,8 +488,10 @@ function TimetableStep({
   stage: 'ai' | 'local'
   error: string
   onRead: () => void
-  template: { program: string; year: number; courses: number } | null
-  onTemplate: () => void
+  offer: Offer | null
+  program: string
+  year: number
+  onTemplate: (picked: OfferCourse[]) => void
   onEmpty: () => void
   onBack: () => void
 }) {
@@ -496,15 +518,7 @@ function TimetableStep({
 
   return (
     <div className="space-y-5">
-      {template && (
-        <div className="rounded-xl border border-pen/40 bg-pen-soft px-4 py-4">
-          <p className="font-medium">{t('templateReady', { program: template.program, n: template.year })}</p>
-          <p className="mt-1 text-sm text-ink-soft">{t('templateHint')}</p>
-          <button className="btn btn-primary mt-3" onClick={onTemplate} disabled={parsing}>
-            {t('useProgramTemplate', { n: template.courses })} <ChevronRight size={16} />
-          </button>
-        </div>
-      )}
+      {offer && <TemplatePicker key={`${program}|${year}`} offer={offer} program={program} year={year} disabled={parsing} onLoad={onTemplate} />}
 
       {image ? (
         <div>
@@ -586,6 +600,9 @@ function CheckStep({
   setCourses,
   setSlots,
   error,
+  share,
+  setShare,
+  program,
   onBack,
   onFinish,
 }: {
@@ -596,6 +613,10 @@ function CheckStep({
   setCourses: (c: DraftCourse[]) => void
   setSlots: (s: DraftSlot[]) => void
   error: string
+  /** null = nothing to share (program typed by hand) */
+  share: boolean | null
+  setShare: (v: boolean) => void
+  program: string
   onBack: () => void
   onFinish: () => void
 }) {
@@ -714,6 +735,14 @@ function CheckStep({
             {error}
           </p>
         )}
+        {share !== null && courses.length > 0 && (
+          <label className="flex items-start gap-2.5 text-sm">
+            <input type="checkbox" className="mt-0.5 size-4 accent-[var(--color-primary)]" checked={share} onChange={(e) => setShare(e.target.checked)} />
+            <span>
+              {t('shareTemplate', { program })} <span className="text-ink-soft">{t('shareTemplateHint')}</span>
+            </span>
+          </label>
+        )}
         <div className="flex items-center justify-between border-t border-rule pt-4">
           <button className="btn btn-quiet -ml-3" onClick={onBack}>
             {t('back')}
@@ -723,6 +752,75 @@ function CheckStep({
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** Courses others in the same program and year take: tick yours, then load them. */
+function TemplatePicker({
+  offer,
+  program,
+  year,
+  disabled,
+  onLoad,
+}: {
+  offer: Offer
+  program: string
+  year: number
+  disabled: boolean
+  onLoad: (picked: OfferCourse[]) => void
+}) {
+  const T = useT()
+  const { t } = T
+  const [picked, setPicked] = useState(() => new Set(offer.courses.filter((c) => preselected(offer, c)).map((c) => c.name)))
+  const toggle = (name: string) =>
+    setPicked((p) => {
+      const n = new Set(p)
+      if (n.has(name)) n.delete(name)
+      else n.add(name)
+      return n
+    })
+  const when = (c: OfferCourse) =>
+    [...c.slots]
+      .sort((a, b) => a.day - b.day || a.start - b.start)
+      .map((s) => `${T.days[s.day]} ${toInput(s.start)}`)
+      .join(', ')
+
+  return (
+    <div className="rounded-xl border border-pen/40 bg-pen-soft px-4 py-4">
+      <p className="font-medium">{t('templateReady', { program, n: year })}</p>
+      <p className="mt-1 text-sm text-ink-soft">
+        {offer.source === 'shared' ? t('templateShared', { n: offer.students }) : t('templateHint')} {t('templatePick')}
+      </p>
+      <ul className="mt-3 space-y-1">
+        {offer.courses.map((c) => (
+          <li key={c.name}>
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-sheet/60">
+              <input
+                type="checkbox"
+                className="mt-1 size-4 shrink-0 accent-[var(--color-primary)]"
+                checked={picked.has(c.name)}
+                onChange={() => toggle(c.name)}
+              />
+              <span className="mt-1 size-2.5 shrink-0 rounded-full" style={{ background: swatch(c.hue) }} aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">{c.name}</span>
+                <span className="block text-xs text-ink-soft">
+                  {c.slots.length ? when(c) : t('noClassesYet')}
+                  {offer.source === 'shared' && ` · ${t('takenBy', { n: c.takenBy, total: offer.students })}`}
+                </span>
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <button
+        className="btn btn-primary mt-3"
+        onClick={() => onLoad(offer.courses.filter((c) => picked.has(c.name)))}
+        disabled={disabled || picked.size === 0}
+      >
+        {t('useProgramTemplate', { n: picked.size })} <ChevronRight size={16} />
+      </button>
     </div>
   )
 }

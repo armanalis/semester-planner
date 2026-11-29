@@ -12,6 +12,8 @@ const limiters = redis && {
   sync: new Ratelimit({ redis, prefix: 'limit:sync', limiter: Ratelimit.fixedWindow(120, '1 m') }),
   // timetable screenshots go to a free AI quota shared by everyone; one student needs a handful of tries
   parse: new Ratelimit({ redis, prefix: 'limit:parse', limiter: Ratelimit.fixedWindow(15, '1 h') }),
+  // sharing a course list or a push subscription happens once or twice per student
+  share: new Ratelimit({ redis, prefix: 'limit:share', limiter: Ratelimit.fixedWindow(10, '1 h') }),
 }
 
 /** Vercel sets these headers itself, so a client can't fake its IP to dodge the limit. */

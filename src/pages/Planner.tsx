@@ -1,9 +1,10 @@
 import clsx from 'clsx'
 import { addWeeks, differenceInCalendarDays, isSameMonth, isSameWeek, parseISO } from 'date-fns'
-import { BrainCircuit, CalendarPlus, ChevronLeft, ChevronRight, Eye, EyeOff } from 'lucide-react'
+import { BrainCircuit, CalendarPlus, ChevronLeft, ChevronRight, Download, Eye, EyeOff } from 'lucide-react'
 import { useMemo, useRef, useState, type DragEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { BlockDialog, type BlockDraft } from '../components/BlockDialog'
+import { CalendarExport } from '../components/CalendarExport'
 import { SlotDialog } from '../components/SlotDialog'
 import { useDueTopics } from '../components/TopicReview'
 import { Meter } from '../components/ui'
@@ -30,6 +31,7 @@ export default function Planner() {
   const [slotId, setSlotId] = useState<string | null>(null)
   const [inviteError, setInviteError] = useState('')
   const [dropping, setDropping] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const inviteRef = useRef<HTMLInputElement>(null)
 
   const week = weekKey(monday)
@@ -177,6 +179,12 @@ export default function Planner() {
             >
               <CalendarPlus size={15} /> {t('importInvite')}
             </button>
+            <button
+              onClick={() => setExporting(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rule-strong px-2.5 py-1 text-sm font-semibold text-ink-soft transition-colors hover:text-ink"
+            >
+              <Download size={15} /> {t('exportButton')}
+            </button>
             <input
               ref={inviteRef}
               type="file"
@@ -191,6 +199,8 @@ export default function Planner() {
           </div>
         </div>
       </header>
+
+      <CalendarExport open={exporting} onClose={() => setExporting(false)} />
 
       {inviteError && (
         <p className="mb-3 text-sm font-semibold text-danger" role="alert">

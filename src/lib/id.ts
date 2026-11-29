@@ -10,3 +10,14 @@ export function uid() {
   const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
+
+/** A random id for this browser, kept across visits. Lets the server replace this device's earlier shares; says nothing about who you are. */
+export function deviceId() {
+  const key = 'polito-device'
+  let id = localStorage.getItem(key)
+  if (!id) {
+    id = uid()
+    localStorage.setItem(key, id)
+  }
+  return id
+}
