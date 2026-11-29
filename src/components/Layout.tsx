@@ -1,16 +1,16 @@
 import clsx from 'clsx'
 import { format } from 'date-fns'
-import { BarChart3, CalendarDays, ClipboardCheck, Download, HardDriveDownload, Monitor, MonitorSmartphone, Moon, Sun, Timer, Upload } from 'lucide-react'
+import { BarChart3, CalendarDays, Plus, ClipboardCheck, Download, HardDriveDownload, Monitor, MonitorSmartphone, Moon, Sun, Timer, Upload } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Navigate, NavLink, Outlet } from 'react-router'
-import { hueVars } from '../lib/hues'
+import { Navigate, NavLink, Outlet, useNavigate } from 'react-router'
+import { HUES, hueVars } from '../lib/hues'
 import { useFocus } from '../lib/focus'
 import { useT } from '../lib/i18n'
 import { useSync } from '../lib/sync'
 import { useUI } from '../lib/ui'
 import { isoDay } from '../lib/time'
 import { pickData, usePlanner, type PlannerData } from '../store'
-import type { Lang, Theme } from '../types'
+import type { HueKey, Lang, Theme } from '../types'
 import { Logo } from './Logo'
 import { Dialog } from './ui'
 
@@ -90,7 +90,7 @@ export function PrefSwitches({ className }: { className?: string }) {
   ]
   const langs: { value: Lang; label: string; name: string }[] = [
     { value: 'en', label: 'EN', name: 'English' },
-    { value: 'tr', label: 'TR', name: 'Türkçe' },
+    { value: 'it', label: 'IT', name: 'Italiano' },
   ]
   const item = (on: boolean) =>
     clsx(
@@ -136,10 +136,24 @@ export function PrefSwitches({ className }: { className?: string }) {
   )
 }
 
+/** Adds a blank course in the least used color and opens its details to fill in. */
+function useAddCourse() {
+  const { t } = useT()
+  const navigate = useNavigate()
+  return () => {
+    const { courses, addCourse } = usePlanner.getState()
+    const hues = Object.keys(HUES) as HueKey[]
+    const hue = hues.reduce((a, h) => (courses.filter((c) => c.hue === h).length < courses.filter((c) => c.hue === a).length ? h : a))
+    const id = addCourse({ name: t('newCourse'), short: t('newCourseShort'), hue, professor: '', credits: '', examDate: '', examFormat: '', notes: '', links: [] })
+    navigate(`/course/${id}?edit=1`)
+  }
+}
+
 function Sidebar({ onBackup }: { onBackup: () => void }) {
   const { t } = useT()
   const courses = usePlanner((s) => s.courses)
   const counts = useOpenCounts()
+  const addCourse = useAddCourse()
 
   return (
     <aside className="sticky top-0 hidden h-dvh flex-col border-r border-rule bg-paper px-3 py-5 md:flex">
@@ -202,6 +216,9 @@ function Sidebar({ onBackup }: { onBackup: () => void }) {
             </NavLink>
           )
         })}
+        <button onClick={addCourse} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-ink-soft transition-colors hover:bg-rule/50 hover:text-ink">
+          <Plus size={14} /> {t('addCourse')}
+        </button>
       </nav>
 
       <FocusButton />
@@ -249,6 +266,7 @@ function SyncButton() {
 function MobileBar() {
   const { t } = useT()
   const courses = usePlanner((s) => s.courses)
+  const addCourse = useAddCourse()
   const chip = ({ isActive }: { isActive: boolean }) =>
     clsx(
       'shrink-0 rounded-lg px-2.5 py-1 text-sm font-bold',
@@ -281,6 +299,9 @@ function MobileBar() {
             {c.short}
           </NavLink>
         ))}
+        <button className={chip({ isActive: false })} onClick={addCourse} aria-label={t('addCourse')} title={t('addCourse')}>
+          <Plus size={16} />
+        </button>
       </nav>
     </div>
   )

@@ -61,7 +61,7 @@ export interface Prefs {
 }
 
 const detectLang = (): Lang =>
-  typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('tr') ? 'tr' : 'en'
+  typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('it') ? 'it' : 'en'
 
 interface PlannerActions {
   prefs: Prefs
@@ -72,6 +72,8 @@ interface PlannerActions {
 
   addCourse: (course: Omit<Course, 'id'>) => string
   updateCourse: (id: string, patch: Partial<Course>) => void
+  /** Deletes a course with its classes, study blocks, to-dos, projects and topics. Focus time stays in the stats. */
+  removeCourse: (id: string) => void
   addLink: (courseId: string, label: string, url: string) => void
   removeLink: (courseId: string, linkId: string) => void
 
@@ -178,6 +180,24 @@ export const usePlanner = create<PlannerData & PlannerActions>()(
         return id
       },
       updateCourse: (id, patch) => set((s) => ({ courses: patchById(s.courses, id, patch) })),
+      removeCourse: (id) =>
+        set((s) => {
+          const slotIds = new Set(s.slots.filter((x) => x.courseId === id).map((x) => x.id))
+          const blockIds = new Set(s.blocks.filter((x) => x.courseId === id).map((x) => x.id))
+          const keep = (ids: Set<string>) => (rec: Record<string, unknown>) =>
+            Object.fromEntries(Object.entries(rec).filter(([k]) => !ids.has(k.split('|')[0])))
+          return {
+            courses: s.courses.filter((x) => x.id !== id),
+            slots: s.slots.filter((x) => !slotIds.has(x.id)),
+            blocks: s.blocks.filter((x) => !blockIds.has(x.id)),
+            done: keep(blockIds)(s.done) as Record<string, boolean>,
+            skips: keep(slotIds)(s.skips) as Record<string, string>,
+            tasks: s.tasks.filter((x) => x.courseId !== id),
+            projects: s.projects.filter((x) => x.courseId !== id),
+            topics: s.topics.filter((x) => x.courseId !== id),
+            sessions: s.sessions.map((x) => (x.courseId === id ? { ...x, courseId: '' } : x)),
+          }
+        }),
       addLink: (courseId, label, url) =>
         set((s) => ({
           courses: s.courses.map((c) =>
@@ -302,7 +322,10 @@ export const usePlanner = create<PlannerData & PlannerActions>()(
       // fill new fields and pref defaults when an older save doesn't have them yet
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<typeof current>
-        return { ...current, ...normalize(p), prefs: { ...current.prefs, ...p.prefs } }
+        const prefs = { ...current.prefs, ...p.prefs }
+        // Turkish was dropped for Italian: a save that still says 'tr' falls back to the browser's language
+        if (prefs.lang !== 'en' && prefs.lang !== 'it') prefs.lang = detectLang()
+        return { ...current, ...normalize(p), prefs }
       },
     },
   ),

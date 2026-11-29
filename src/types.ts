@@ -1,10 +1,12 @@
-export type Lang = 'en' | 'tr'
+export type Lang = 'en' | 'it'
 
 export type Theme = 'system' | 'light' | 'dark'
 
 export type HueKey = 'pink' | 'orange' | 'yellow' | 'cyan' | 'slate' | 'green' | 'violet'
 
 export type SlotKind = 'lecture' | 'lab' | 'practice'
+
+export type DegreeLevel = 'bachelor' | 'master'
 
 export interface CourseLink {
   id: string
@@ -92,6 +94,8 @@ export interface Profile {
   university: string
   program: string
   semesterStart: string // yyyy-MM-dd or ''
+  level?: DegreeLevel
+  year?: number
 }
 
 /** One finished focus (pomodoro) session. */

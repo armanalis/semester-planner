@@ -1,7 +1,8 @@
 import type { SlotKind } from '../types'
 
 /**
- * Reads a weekly timetable screenshot in the browser, for free: no server, no API key.
+ * Reads a weekly timetable screenshot. `readTimetableAuto` asks a free AI vision model first
+ * (api/parse-timetable.ts) and falls back to `readTimetable`, which runs fully in the browser:
  *  1. pixel analysis finds the colored class blocks (thin grid lines and text are filtered out)
  *  2. Tesseract OCR reads day names, the time axis and the course names
  *  3. block x → day column, block top/bottom → times via the time axis, text inside → course
@@ -9,8 +10,12 @@ import type { SlotKind } from '../types'
 
 export interface ReadTimetableResult {
   courses: { name: string; short: string; color?: [number, number, number] }[]
-  slots: { course: string; day: number; start: string; end: string; kind: SlotKind }[]
+  slots: { course: string; day: number; start: string; end: string; kind: SlotKind; room?: string }[]
   note: string
+  /** who read it: the AI service, or the in-browser reader */
+  source?: 'ai' | 'local'
+  /** why the AI service wasn't used, when `source` is 'local' */
+  fallback?: AiFailure
 }
 
 interface Box {
@@ -742,4 +747,153 @@ export async function readTimetable(dataUrl: string, onProgress?: (fraction: num
   const courses = [...new Set(finalNames)].map((name) => ({ name, color: groups[finalNames.indexOf(name)].color }))
   onProgress?.(1)
   return { courses: courses.map((c) => ({ name: c.name, short: shortFrom(c.name), color: c.color })), slots, note: notes.join(',') }
+}
+
+// ---------- AI reader (server) with in-browser fallback ----------
+
+export type AiFailure = 'not_configured' | 'offline' | 'rate_limited' | 'failed'
+
+export class AiReadError extends Error {
+  readonly reason: AiFailure
+  constructor(reason: AiFailure) {
+    super(reason)
+    this.reason = reason
+  }
+}
+
+const AI_MAX_SIDE = 1400
+
+/**
+ * Downscales to at most 1400 px on the long side and re-encodes as JPEG (q 0.85), which keeps
+ * a timetable readable for a vision model at ~100–300 KB, far below Vercel's 4.5 MB request limit.
+ */
+export async function compressImageForAI(dataUrl: string): Promise<{ imageBase64: string; mimeType: 'image/jpeg' }> {
+  const img = await loadImage(dataUrl)
+  const scale = Math.min(1, AI_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#ffffff' // JPEG has no transparency
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+  const jpeg = canvas.toDataURL('image/jpeg', 0.85)
+  return { imageBase64: jpeg.slice(jpeg.indexOf(',') + 1), mimeType: 'image/jpeg' }
+}
+
+/** "9", "9:00", "09.30", "9h30", "2:30 PM" → minutes from midnight, or NaN. */
+function minutesOf(raw: unknown) {
+  const m = String(raw ?? '').trim().toLowerCase().match(/^(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?$/)
+  if (!m) return NaN
+  let h = Number(m[1])
+  const min = Number(m[2] ?? 0)
+  if (m[3] === 'pm' && h < 12) h += 12
+  if (m[3] === 'am' && h === 12) h = 0
+  return h <= 24 && min < 60 ? h * 60 + min : NaN
+}
+
+const KINDS: [RegExp, SlotKind][] = [
+  [/lab/i, 'lab'],
+  [/practi|exerc|esercit|tutor|uygulama|problem|seminar/i, 'practice'],
+]
+const kindFrom = (raw: unknown, name: string): SlotKind =>
+  KINDS.find(([re]) => re.test(String(raw ?? '')))?.[1] ?? KINDS.find(([re]) => re.test(name))?.[1] ?? 'lecture'
+
+const clean = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
+
+const rgbOf = (hex: string): [number, number, number] | undefined => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) as [number, number, number] : undefined
+}
+
+/** The model's slots → a ReadTimetableResult that only holds valid days and times. */
+export function normalizeAiSlots(raw: unknown): ReadTimetableResult {
+  const list = Array.isArray(raw) ? raw : []
+  const courses = new Map<string, ReadTimetableResult['courses'][number]>()
+  const slots: ReadTimetableResult['slots'] = []
+  const seen = new Set<string>()
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const s = item as Record<string, unknown>
+    const code = clean(s.courseCode, 16)
+    const name = clean(s.courseName, 120) || code
+    const day = Number(s.dayOfWeek)
+    const start = minutesOf(s.startTime)
+    const end = minutesOf(s.endTime)
+    if (!name || !Number.isInteger(day) || day < 0 || day > 6) continue
+    if (!(end - start >= 15) || end > 24 * 60) continue
+    const key = name.toLowerCase()
+    if (!courses.has(key)) {
+      const short = code && code.length <= 8 && !/\s/.test(code) ? code.toUpperCase() : shortFrom(name)
+      courses.set(key, { name, short, color: rgbOf(clean(s.color, 9)) })
+    }
+    const course = courses.get(key)!.name
+    const dupe = `${key}|${day}|${start}|${end}`
+    if (seen.has(dupe)) continue
+    seen.add(dupe)
+    slots.push({ course, day, start: hhmm(start), end: hhmm(end), kind: kindFrom(s.kind, name), room: clean(s.location, 60) })
+  }
+  return { courses: [...courses.values()], slots, note: '', source: 'ai' }
+}
+
+/** Reads the screenshot with the AI service. Throws AiReadError when it can't be used. */
+export async function parseTimetableWithAI(dataUrl: string, onProgress?: (fraction: number) => void): Promise<ReadTimetableResult> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new AiReadError('offline')
+  onProgress?.(0.05)
+  const payload = await compressImageForAI(dataUrl)
+  onProgress?.(0.15)
+  // the model takes 5–20 s and reports no progress: creep towards 90 % so the bar keeps moving
+  let shown = 0.15
+  const timer = setInterval(() => onProgress?.((shown += (0.9 - shown) * 0.08)), 500)
+  try {
+    let res: Response
+    try {
+      res = await fetch('/api/parse-timetable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(60_000),
+      })
+    } catch {
+      throw new AiReadError('offline')
+    }
+    if (res.status === 429) throw new AiReadError('rate_limited')
+    if (res.status === 503 || res.status === 404) {
+      // 404: an older deploy or a static host without the function
+      const body = (await res.json().catch(() => ({}))) as { error?: string }
+      throw new AiReadError(res.status === 404 || body.error === 'not_configured' ? 'not_configured' : 'failed')
+    }
+    if (!res.ok) throw new AiReadError('failed')
+    const body = (await res.json().catch(() => null)) as { slots?: unknown } | null
+    const result = normalizeAiSlots(body?.slots)
+    // nothing usable: let the local reader have a go rather than show an empty week
+    if (!result.slots.length) throw new AiReadError('failed')
+    onProgress?.(1)
+    return result
+  } finally {
+    clearInterval(timer)
+  }
+}
+
+/**
+ * AI first, in-browser reader second. `onStage` says which one is running, for the loading text.
+ * The result's `source` and `fallback` say which one produced it, and why the AI wasn't used.
+ */
+export async function readTimetableAuto(
+  dataUrl: string,
+  onProgress?: (fraction: number) => void,
+  onStage?: (stage: 'ai' | 'local') => void,
+): Promise<ReadTimetableResult> {
+  onStage?.('ai')
+  try {
+    return await parseTimetableWithAI(dataUrl, onProgress)
+  } catch (e) {
+    if (!(e instanceof AiReadError)) console.warn('AI timetable reader failed', e)
+    const fallback = e instanceof AiReadError ? e.reason : 'failed'
+    onStage?.('local')
+    onProgress?.(0)
+    const result = await readTimetable(dataUrl, onProgress)
+    return { ...result, source: 'local', fallback }
+  }
 }

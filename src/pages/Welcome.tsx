@@ -6,8 +6,8 @@ import { PrefSwitches } from '../components/Layout'
 import { Logo } from '../components/Logo'
 import { MiniWeek } from '../components/MiniWeek'
 import { kindOptions } from '../components/SlotDialog'
-import { Label } from '../components/ui'
-import { SEED_COURSES, SEED_SLOTS, TEMPLATE_PROFILE } from '../data/seed'
+import { Label, Segmented } from '../components/ui'
+import { programById, programsFor, templateFor, UNIVERSITIES, YEARS, type Level, type UniKey } from '../data/catalog'
 import { HUES, swatch } from '../lib/hues'
 import { useT } from '../lib/i18n'
 import { uid } from '../lib/id'
@@ -28,6 +28,16 @@ interface DraftSlot {
   start: number
   end: number
   kind: SlotKind
+  room: string
+}
+
+const PASTE_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘V' : 'Ctrl+V'
+/** What the student picked on the first step. programId 'other' = typed by hand, '' = not picked yet. */
+interface Choice {
+  uni: UniKey
+  level: Level
+  programId: string
+  year: number
 }
 
 const HUE_ORDER: HueKey[] = ['yellow', 'cyan', 'orange', 'pink', 'slate', 'green', 'violet']
@@ -94,10 +104,13 @@ export default function Welcome() {
   const openSync = useUI((s) => s.openSync)
 
   const [step, setStep] = useState(1)
-  const [profile, setProfile] = useState<Profile>({ name: '', university: '', program: '', semesterStart: '' })
+  const [profile, setProfile] = useState<Profile>({ name: '', university: UNIVERSITIES.polito, program: '', semesterStart: '' })
+  const [choice, setChoice] = useState<Choice>({ uni: 'polito', level: 'master', programId: '', year: 1 })
+  const template = templateFor(choice.programId, choice.year)
   const [image, setImage] = useState('')
   const [parsing, setParsing] = useState(false)
   const [progress, setProgress] = useState(0)
+  const [stage, setStage] = useState<'ai' | 'local'>('ai')
   const [parseError, setParseError] = useState('')
   const [note, setNote] = useState('')
   const [courses, setCourses] = useState<DraftCourse[]>([])
@@ -107,14 +120,14 @@ export default function Welcome() {
   if (onboarded) return <Navigate to="/" replace />
 
   const useTemplate = () => {
-    setCourses(SEED_COURSES.map(({ id, name, short, hue }) => ({ id, name, short, hue })))
-    setSlots(SEED_SLOTS.map(({ id, courseId, day, start, end, kind }) => ({ id, courseId, day, start, end, kind })))
-    setProfile((p) => ({
-      ...p,
-      university: p.university || TEMPLATE_PROFILE.university,
-      program: p.program || TEMPLATE_PROFILE.program,
-      semesterStart: p.semesterStart || TEMPLATE_PROFILE.semesterStart,
-    }))
+    if (!template) return
+    // new ids, so going back and loading it again can't clash with courses added meanwhile
+    const ids = new Map(template.courses.map((c) => [c.id, uid()]))
+    setCourses(template.courses.map(({ id, name, short, hue }) => ({ id: ids.get(id)!, name, short, hue })))
+    setSlots(
+      template.slots.map(({ courseId, day, start, end, kind, room }) => ({ id: uid(), courseId: ids.get(courseId)!, day, start, end, kind, room })),
+    )
+    setProfile((p) => ({ ...p, semesterStart: p.semesterStart || template.semesterStart || '' }))
     setNote('')
     setStep(3)
   }
@@ -124,9 +137,9 @@ export default function Welcome() {
     setParseError('')
     setProgress(0)
     try {
-      // read in the browser: free, private, no server involved
-      const { readTimetable } = await import('../lib/readTimetable')
-      const body = await readTimetable(image, setProgress)
+      // free AI reader first; the in-browser reader if it's offline, busy or not set up
+      const { readTimetableAuto } = await import('../lib/readTimetable')
+      const body = await readTimetableAuto(image, setProgress, setStage)
       const hues = assignHues((body.courses ?? []).map((c) => c.color))
       const draftCourses: DraftCourse[] = (body.courses ?? []).map((c, i) => ({
         id: uid(),
@@ -145,7 +158,7 @@ export default function Welcome() {
         const start = fromInput(s.start)
         const end = fromInput(s.end)
         if (!(end > start) || s.day < 0 || s.day > 6) continue
-        draftSlots.push({ id: uid(), courseId: course.id, day: s.day, start, end, kind: s.kind })
+        draftSlots.push({ id: uid(), courseId: course.id, day: s.day, start, end, kind: s.kind, room: s.room ?? '' })
       }
       if (draftSlots.length === 0 && draftCourses.length === 0) {
         setParseError(t('parseEmpty'))
@@ -153,7 +166,14 @@ export default function Welcome() {
       }
       setCourses(draftCourses)
       setSlots(draftSlots)
-      setNote(body.note?.includes('days_guessed') ? t('daysGuessed') : '')
+      const notes = [
+        body.source === 'ai' && t('readByAI'),
+        body.fallback === 'rate_limited' && t('aiBusy'),
+        body.fallback === 'offline' && t('aiOffline'),
+        body.fallback === 'failed' && t('aiFailed'),
+        body.note?.includes('days_guessed') && t('daysGuessed'),
+      ]
+      setNote(notes.filter(Boolean).join(' '))
       setStep(3)
     } catch (e) {
       const code = (e as Error).message
@@ -181,8 +201,19 @@ export default function Welcome() {
     const ids = new Set(courses.map((c) => c.id))
     const fullSlots: Slot[] = slots
       .filter((s) => ids.has(s.courseId) && s.end > s.start)
-      .map((s) => ({ ...s, room: '', attending: true }))
-    finishOnboarding({ ...profile, name: profile.name.trim(), program: profile.program.trim() }, fullCourses, fullSlots)
+      .map((s) => ({ ...s, room: s.room.trim(), attending: true }))
+    finishOnboarding(
+      {
+        ...profile,
+        name: profile.name.trim(),
+        university: profile.university.trim(),
+        program: profile.program.trim(),
+        level: choice.level,
+        year: choice.year,
+      },
+      fullCourses,
+      fullSlots,
+    )
     navigate('/', { replace: true })
   }
 
@@ -204,7 +235,7 @@ export default function Welcome() {
       </header>
 
       <main className="flex flex-1 items-start justify-center py-8 sm:items-center sm:py-12">
-        <div className={clsx('w-full', step === 3 ? 'max-w-4xl' : 'max-w-lg')}>
+        <div className={clsx('w-full', step === 3 ? 'max-w-5xl' : 'max-w-lg')}>
           <div className="rounded-2xl border border-rule bg-sheet p-6 shadow-[0_1px_2px_rgb(10_12_16/0.04),0_16px_48px_-28px_rgb(10_12_16/0.3)] sm:p-9">
             <div className="flex items-center justify-between text-sm">
               <span className="text-ink-soft">{t('stepOf', { n: step, total: steps.length })}</span>
@@ -220,7 +251,7 @@ export default function Welcome() {
             <p className="mt-2 text-ink-soft">{heading.intro}</p>
 
             <div className="mt-8">
-              {step === 1 && <AboutStep profile={profile} onChange={setProfile} onNext={() => setStep(2)} />}
+              {step === 1 && <AboutStep profile={profile} choice={choice} onChange={setProfile} onChoice={setChoice} onNext={() => setStep(2)} />}
               {step === 2 && (
                 <TimetableStep
                   image={image}
@@ -230,8 +261,10 @@ export default function Welcome() {
                   }}
                   parsing={parsing}
                   progress={progress}
+                  stage={stage}
                   error={parseError}
                   onRead={read}
+                  template={template && { program: programById(choice.programId)!.name, year: choice.year, courses: template.courses.length }}
                   onTemplate={useTemplate}
                   onEmpty={() => {
                     setCourses([])
@@ -272,22 +305,127 @@ export default function Welcome() {
   )
 }
 
-function AboutStep({ profile, onChange, onNext }: { profile: Profile; onChange: (p: Profile) => void; onNext: () => void }) {
+function AboutStep({
+  profile,
+  choice,
+  onChange,
+  onChoice,
+  onNext,
+}: {
+  profile: Profile
+  choice: Choice
+  onChange: (p: Profile) => void
+  onChoice: (c: Choice) => void
+  onNext: () => void
+}) {
   const { t } = useT()
   const set = (k: keyof Profile) => (e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...profile, [k]: e.target.value })
+  const suffix = (level: Level) => (level === 'master' ? 'MSc' : 'BSc')
+  const programs = choice.uni === 'other' ? [] : programsFor(choice.uni, choice.level)
+  const typed = choice.uni === 'other' || choice.programId === 'other'
+
+  /** Changing university or level clears the program: the old one may not exist there. */
+  const pick = (next: Partial<Choice>) => {
+    const c = { ...choice, ...next }
+    if (!YEARS[c.level].includes(c.year)) c.year = 1
+    const program = programById(c.programId)
+    if (program && (program.uni !== c.uni || program.level !== c.level)) c.programId = ''
+    if (c.uni === 'other') c.programId = 'other'
+    else if (choice.uni === 'other') c.programId = ''
+    onChoice(c)
+    const chosen = programById(c.programId)
+    onChange({
+      ...profile,
+      university: c.uni === 'other' ? (choice.uni === 'other' ? profile.university : '') : UNIVERSITIES[c.uni],
+      program: chosen ? `${chosen.name} (${suffix(c.level)})` : c.programId === 'other' && typed ? profile.program : '',
+    })
+  }
+
   const submit = (e: FormEvent) => {
     e.preventDefault()
     onNext()
   }
   return (
     <form onSubmit={submit} className="space-y-5">
-      <div>
-        <Label htmlFor="w-program">{t('program')}</Label>
-        <input id="w-program" className="field" value={profile.program} onChange={set('program')} placeholder={t('programPlaceholder')} required autoFocus />
+      <div className="grid gap-5 sm:grid-cols-2">
+        <div>
+          <Label>{t('university')}</Label>
+          <Segmented
+            label={t('university')}
+            value={choice.uni}
+            onChange={(uni) => pick({ uni })}
+            options={[
+              { value: 'polito', label: 'PoliTo' },
+              { value: 'unito', label: 'UniTo' },
+              { value: 'other', label: t('otherOption') },
+            ]}
+          />
+        </div>
+        <div>
+          <Label>{t('degreeLevel')}</Label>
+          <Segmented
+            label={t('degreeLevel')}
+            value={choice.level}
+            onChange={(level) => pick({ level })}
+            options={[
+              { value: 'bachelor', label: t('bachelor') },
+              { value: 'master', label: t('master') },
+            ]}
+          />
+        </div>
       </div>
+      {choice.uni === 'other' && (
+        <div>
+          <Label htmlFor="w-uni">{t('universityName')}</Label>
+          <input id="w-uni" className="field" value={profile.university} onChange={set('university')} placeholder={t('universityPlaceholder')} required />
+        </div>
+      )}
+      {choice.uni !== 'other' && (
+        <div>
+          <Label htmlFor="w-program">{t('program')}</Label>
+          <select
+            id="w-program"
+            className="field"
+            value={choice.programId}
+            onChange={(e) => pick({ programId: e.target.value })}
+            required
+            autoFocus
+          >
+            <option value="" disabled>
+              {t('chooseProgram')}
+            </option>
+            {programs.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+                {x.years ? ` · ${t('templateTag')}` : ''}
+              </option>
+            ))}
+            <option value="other">{t('programNotListed')}</option>
+          </select>
+        </div>
+      )}
+      {typed && (
+        <div>
+          <Label htmlFor="w-program-name">{choice.uni === 'other' ? t('program') : t('programName')}</Label>
+          <input
+            id="w-program-name"
+            className="field"
+            value={profile.program}
+            onChange={set('program')}
+            placeholder={t('programPlaceholder')}
+            required
+            autoFocus={choice.uni !== 'other'}
+          />
+        </div>
+      )}
       <div>
-        <Label htmlFor="w-uni">{t('university')}</Label>
-        <input id="w-uni" className="field" value={profile.university} onChange={set('university')} placeholder={t('universityPlaceholder')} />
+        <Label>{t('yearOfStudy')}</Label>
+        <Segmented
+          label={t('yearOfStudy')}
+          value={String(choice.year)}
+          onChange={(y) => pick({ year: Number(y) })}
+          options={YEARS[choice.level].map((y) => ({ value: String(y), label: t('yearN', { n: y }) }))}
+        />
       </div>
       <div className="grid gap-5 sm:grid-cols-2">
         <div>
@@ -315,8 +453,10 @@ function TimetableStep({
   setImage,
   parsing,
   progress,
+  stage,
   error,
   onRead,
+  template,
   onTemplate,
   onEmpty,
   onBack,
@@ -325,8 +465,10 @@ function TimetableStep({
   setImage: (img: string) => void
   parsing: boolean
   progress: number
+  stage: 'ai' | 'local'
   error: string
   onRead: () => void
+  template: { program: string; year: number; courses: number } | null
   onTemplate: () => void
   onEmpty: () => void
   onBack: () => void
@@ -354,6 +496,15 @@ function TimetableStep({
 
   return (
     <div className="space-y-5">
+      {template && (
+        <div className="rounded-xl border border-pen/40 bg-pen-soft px-4 py-4">
+          <p className="font-medium">{t('templateReady', { program: template.program, n: template.year })}</p>
+          <p className="mt-1 text-sm text-ink-soft">{t('templateHint')}</p>
+          <button className="btn btn-primary mt-3" onClick={onTemplate} disabled={parsing}>
+            {t('useProgramTemplate', { n: template.courses })} <ChevronRight size={16} />
+          </button>
+        </div>
+      )}
 
       {image ? (
         <div>
@@ -368,7 +519,7 @@ function TimetableStep({
           </div>
           {parsing && (
             <div className="mt-3" role="status">
-              <p className="text-sm text-ink-soft">{t('reading', { pct: Math.round(progress * 100) })}</p>
+              <p className="text-sm text-ink-soft">{t(stage === 'ai' ? 'readingAI' : 'reading', { pct: Math.round(progress * 100) })}</p>
               <div className="mt-2 h-1 overflow-hidden rounded-full bg-rule">
                 <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${Math.round(progress * 100)}%` }} />
               </div>
@@ -396,11 +547,13 @@ function TimetableStep({
         >
           <ImageUp size={26} className="text-ink-soft" />
           <span className="font-medium">{t('dropHere')}</span>
-          <span className="text-sm text-ink-soft">{t('uploadHint')}</span>
+          <span className="text-sm text-ink-soft">{t('uploadHint', { key: PASTE_KEY })}</span>
         </button>
       )}
       <input ref={inputRef} type="file" accept="image/*" hidden onChange={(e) => take(e.target.files?.[0])} />
-      <p className="text-xs text-ink-soft">{t('uploadTip')}</p>
+      <p className="text-xs text-ink-soft">
+        {t('uploadTip')} {t('aiPrivacy')}
+      </p>
 
       {error && (
         <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">
@@ -412,9 +565,6 @@ function TimetableStep({
         <span className="h-px flex-1 bg-rule" /> {t('orWord')} <span className="h-px flex-1 bg-rule" />
       </div>
       <div className="flex flex-col gap-2">
-        <button className="btn btn-outline w-full justify-center" onClick={onTemplate}>
-          {t('useTemplate')}
-        </button>
         <button className="btn btn-quiet w-full justify-center" onClick={onEmpty}>
           {t('startEmpty')}
         </button>
@@ -519,7 +669,7 @@ function CheckStep({
             {sorted.length === 0 && <p className="text-sm text-ink-soft">{t('noClassesYet')}</p>}
             <ul className="space-y-2">
               {sorted.map((s) => (
-                <li key={s.id} className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_8.5rem_6.5rem_6.5rem_minmax(0,1fr)_auto]">
+                <li key={s.id} className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_8.5rem_6.5rem_6.5rem_minmax(0,1fr)_minmax(0,1fr)_auto]">
                   <select className="field" value={s.courseId} onChange={(e) => patchSlot(s.id, { courseId: e.target.value })} aria-label={t('course')}>
                     {courses.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -543,6 +693,7 @@ function CheckStep({
                       </option>
                     ))}
                   </select>
+                  <input className="field" value={s.room} onChange={(e) => patchSlot(s.id, { room: e.target.value })} aria-label={t('room')} placeholder={t('room')} />
                   <button className="btn btn-danger justify-self-start p-1.5" onClick={() => setSlots(slots.filter((x) => x.id !== s.id))} aria-label={t('delete')}>
                     <Trash2 size={16} />
                   </button>
@@ -551,7 +702,7 @@ function CheckStep({
             </ul>
             <button
               className="btn btn-quiet mt-2 -ml-3 text-pen"
-              onClick={() => setSlots([...slots, { id: uid(), courseId: courses[0].id, day: 0, start: 9 * 60, end: 10 * 60 + 30, kind: 'lecture' }])}
+              onClick={() => setSlots([...slots, { id: uid(), courseId: courses[0].id, day: 0, start: 9 * 60, end: 10 * 60 + 30, kind: 'lecture', room: '' }])}
             >
               <Plus size={16} /> {t('addClassTime')}
             </button>

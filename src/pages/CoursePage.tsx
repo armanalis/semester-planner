@@ -1,8 +1,8 @@
 import clsx from 'clsx'
 import { parseISO } from 'date-fns'
-import { CalendarPlus, Pencil } from 'lucide-react'
+import { CalendarPlus, Pencil, Trash2 } from 'lucide-react'
 import { Suspense, lazy, useMemo, useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { BlockDialog, type BlockDraft } from '../components/BlockDialog'
 import { Links } from '../components/course/Links'
 import { Projects } from '../components/course/Projects'
@@ -21,7 +21,14 @@ export default function CoursePage() {
   const { id } = useParams()
   const course = usePlanner((s) => s.courses.find((c) => c.id === id))
   const [draft, setDraft] = useState<BlockDraft | null>(null)
-  const [editing, setEditing] = useState(false)
+  const [editingState, setEditing] = useState(false)
+  // ?edit=1: a course that was just added opens its details right away
+  const [params, setParams] = useSearchParams()
+  const editing = editingState || params.has('edit')
+  const closeEditing = () => {
+    setEditing(false)
+    if (params.has('edit')) setParams({}, { replace: true })
+  }
 
   if (!course)
     return (
@@ -57,7 +64,7 @@ export default function CoursePage() {
       </div>
 
       <BlockDialog draft={draft} week={weekKey(new Date())} onClose={() => setDraft(null)} />
-      <DetailsDialog course={course} open={editing} onClose={() => setEditing(false)} />
+      <DetailsDialog course={course} open={editing} onClose={closeEditing} />
     </div>
   )
 }
@@ -218,7 +225,7 @@ function DetailsDialog({ course, open, onClose }: { course: Course; open: boolea
   const { t } = useT()
   return (
     <Dialog open={open} onClose={onClose} title={t('courseDetails')} wide>
-      <DetailsForm course={course} onClose={onClose} />
+      <DetailsForm key={course.id} course={course} onClose={onClose} />
     </Dialog>
   )
 }
@@ -226,7 +233,16 @@ function DetailsDialog({ course, open, onClose }: { course: Course; open: boolea
 function DetailsForm({ course, onClose }: { course: Course; onClose: () => void }) {
   const { t, hueName } = useT()
   const updateCourse = usePlanner((s) => s.updateCourse)
+  const removeCourse = usePlanner((s) => s.removeCourse)
+  const navigate = useNavigate()
   const [f, setF] = useState(course)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const remove = () => {
+    if (!confirmDelete) return setConfirmDelete(true)
+    onClose()
+    navigate('/', { replace: true })
+    removeCourse(course.id)
+  }
   const field = (k: 'name' | 'short' | 'professor' | 'credits' | 'examDate' | 'examFormat') => ({
     id: `course-${k}`,
     value: f[k],
@@ -252,7 +268,7 @@ function DetailsForm({ course, onClose }: { course: Course; onClose: () => void 
     <form onSubmit={save} className="space-y-4">
       <div>
         <Label htmlFor="course-name">{t('name')}</Label>
-        <input {...field('name')} />
+        <input {...field('name')} data-autofocus onFocus={(e) => e.target.select()} />
       </div>
       <div className="grid grid-cols-[8rem_1fr] gap-3">
         <div>
@@ -297,7 +313,10 @@ function DetailsForm({ course, onClose }: { course: Course; onClose: () => void 
           <input {...field('examFormat')} placeholder={t('examFormatPlaceholder')} />
         </div>
       </div>
-      <div className="flex justify-end gap-2 border-t border-rule pt-4">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-4">
+        <button type="button" className="btn btn-danger mr-auto -ml-3" onClick={remove}>
+          <Trash2 size={15} /> {confirmDelete ? t('deleteCourseConfirm') : t('deleteCourse')}
+        </button>
         <button type="button" className="btn btn-quiet" onClick={onClose}>
           {t('cancel')}
         </button>

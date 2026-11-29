@@ -10,6 +10,8 @@ const limiters = redis && {
   // a device saves ~1 s after an edit and checks every 30 s; this leaves room for several people on one Wi-Fi.
   // Fixed window: 2 Redis commands per request instead of 4, which matters for the free monthly quota.
   sync: new Ratelimit({ redis, prefix: 'limit:sync', limiter: Ratelimit.fixedWindow(120, '1 m') }),
+  // timetable screenshots go to a free AI quota shared by everyone; one student needs a handful of tries
+  parse: new Ratelimit({ redis, prefix: 'limit:parse', limiter: Ratelimit.fixedWindow(15, '1 h') }),
 }
 
 /** Vercel sets these headers itself, so a client can't fake its IP to dodge the limit. */
